@@ -47,6 +47,11 @@ const en: Table = {
   "builder.filterPlaceholder": "Filter output…",
   "builder.noOutput": "No build output yet",
   "builder.scrollBottom": "Jump to bottom",
+  "builder.folderOnly": "Please run Scan Builders on a folder",
+  "builder.outsideFolder": "Folder is outside the current workspace",
+  "builder.noBuildersInFolder": "No build system found in this folder",
+  "builder.scannedFolder": "Scanned",
+  "builder.removeExtra": "Remove from Builders",
 };
 
 const zhHans: Table = {
@@ -89,6 +94,11 @@ const zhHans: Table = {
   "builder.filterPlaceholder": "过滤输出…",
   "builder.noOutput": "暂无构建输出",
   "builder.scrollBottom": "回到底部",
+  "builder.folderOnly": "请在目录上使用“扫描构建器”",
+  "builder.outsideFolder": "该目录不在当前工作区内",
+  "builder.noBuildersInFolder": "该目录未发现构建系统",
+  "builder.scannedFolder": "已扫描",
+  "builder.removeExtra": "从构建器移除",
 };
 
 const ja: Table = {
@@ -131,6 +141,11 @@ const ja: Table = {
   "builder.filterPlaceholder": "出力を絞り込み…",
   "builder.noOutput": "ビルド出力はまだありません",
   "builder.scrollBottom": "末尾へ移動",
+  "builder.folderOnly": "「ビルダーをスキャン」はフォルダ上で実行してください",
+  "builder.outsideFolder": "このフォルダは現在のワークスペース外にあります",
+  "builder.noBuildersInFolder": "このフォルダにはビルドシステムが見つかりません",
+  "builder.scannedFolder": "スキャン完了",
+  "builder.removeExtra": "ビルダーから削除",
 };
 
 const tables: { [tag: string]: Table } = {

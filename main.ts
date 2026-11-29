@@ -21,7 +21,9 @@ import {
   window,
   workspace,
   type Diagnostic,
+  type ViewAction,
   type ViewNode,
+  type ViewTreeItem,
   type Webview,
 } from "mayoi";
 import { t as say } from "./i18n";
@@ -136,6 +138,15 @@ let last = "";
 // every draw.
 let findings: builders.Found[] = [];
 
+// extra are folders scanned on demand from the Explorer context menu for
+// this session only: kept across root rescans, cleared on workspace change.
+interface ExtraScan {
+  root: string;
+  rel: string;
+  found: builders.Found[];
+}
+let extra: ExtraScan[] = [];
+
 // scanError is why the last scan failed, shown in the view rather than
 // only in a message that has gone by the time a person looks.
 let scanError = "";
@@ -211,7 +222,16 @@ function commandOf(task: Task): string {
 // has two tasks of that name, and a log or a result kept by the label
 // alone would be one task's answer showing under another's name.
 function taskKey(task: Task): string {
-  return task.builder ? task.builder + "\u00b7" + task.label : task.label;
+  const base = task.builder ? task.builder + "\u00b7" + task.label : task.label;
+  return task.origin ? task.origin + "\u00b7" + base : base;
+}
+
+function taskDisplayName(task: Task): string {
+  const parts: string[] = [];
+  if (task.builder) parts.push(builderLabel(task.builder));
+  if (task.origin) parts.push(task.origin);
+  parts.push(task.label);
+  return parts.join(" · ");
 }
 
 // builderLabel formats a builder id for display with an uppercase initial.
@@ -317,7 +337,7 @@ async function diagnose(task: Task, output: string, before: string[]): Promise<{
   const matchers = !task.problemMatcher
     ? []
     : Array.isArray(task.problemMatcher) ? task.problemMatcher : [task.problemMatcher];
-  const root = (await workspace.root()) || "";
+  const root = task.options?.cwd || (await workspace.root()) || "";
   const found: { [path: string]: Diagnostic[] } = {};
   const errors: string[] = [];
   const seenErrors = new Set<string>();
@@ -467,6 +487,174 @@ async function renderList(): Promise<void> {
   }
 }
 
+function normalizePath(p: string): string {
+  return p.length > 1 ? p.replace(/\/+$/, "") : p;
+}
+
+function relativeToWorkspace(dir: string, wsRoot: string): string | null {
+  const normDir = normalizePath(dir);
+  const normRoot = normalizePath(wsRoot);
+  if (!normRoot) return null;
+  if (normDir === normRoot) return "";
+  const prefix = normRoot === "/" ? "/" : normRoot + "/";
+  if (!normDir.startsWith(prefix)) return null;
+  return normDir.slice(prefix.length);
+}
+
+function prepareExtraFound(found: builders.Found[], dir: string, rel: string): void {
+  for (const entry of found) {
+    entry.isDefault = false;
+    for (const task of entry.tasks) {
+      task.origin = rel;
+      task.options = { ...task.options, cwd: task.options?.cwd || dir };
+      if (task.group && typeof task.group === "object") {
+        task.group = { ...task.group, isDefault: false };
+      }
+    }
+  }
+}
+
+async function scanExtraFolder(rawPath?: string): Promise<void> {
+  if (!rawPath) {
+    await window.notify("Builders: " + say("builder.folderOnly"));
+    return;
+  }
+  const dir = normalizePath(rawPath);
+  let st = null;
+  try {
+    st = await workspace.stat(dir);
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isDir) {
+    await window.notify("Builders: " + say("builder.folderOnly"));
+    return;
+  }
+  const wsRoot = normalizePath((await workspace.root()) || "");
+  const rel = relativeToWorkspace(dir, wsRoot);
+  if (rel === null) {
+    await window.notify("Builders: " + say("builder.outsideFolder"));
+    return;
+  }
+  if (rel === "") {
+    await views.reveal("builder.list");
+    await scanFolder();
+    return;
+  }
+  const { config, error } = await builders.readConfig(dir);
+  if (error) await window.notify("Builders: " + error);
+  let scan: builders.Scan;
+  try {
+    scan = await builders.scan(dir, config);
+  } catch (e) {
+    await window.notify("Builders: " + String(e));
+    return;
+  }
+  if (scan.notes.length) await window.notify("Builders: " + scan.notes[0]);
+  if (!scan.found.length) {
+    const prevIdx = extra.findIndex((x) => x.root === dir);
+    if (prevIdx >= 0) {
+      extra.splice(prevIdx, 1);
+      await renderList();
+    }
+    await window.notify("Builders: " + say("builder.noBuildersInFolder"));
+    return;
+  }
+  prepareExtraFound(scan.found, dir, rel);
+  const idx = extra.findIndex((x) => x.root === dir);
+  const next: ExtraScan = { root: dir, rel, found: scan.found };
+  if (idx >= 0) extra[idx] = next;
+  else extra.push(next);
+  await views.reveal("builder.list");
+  await renderList();
+  const names = scan.found.map((f) => builderLabel(f.builder.id)).join("、");
+  await window.notify(say("builder.scannedFolder") + " " + rel + "：" + names);
+}
+
+function removeExtraEntry(dir: string, builderId: string): void {
+  const idx = extra.findIndex((x) => x.root === dir);
+  if (idx < 0) return;
+  const item = extra[idx];
+  item.found = item.found.filter((f) => f.builder.id !== builderId);
+  if (!item.found.length) {
+    extra.splice(idx, 1);
+  }
+  void renderList();
+}
+
+function buildGroupItem(
+  entry: builders.Found,
+  opts: {
+    key: string;
+    root: string;
+    originRel?: string;
+    builtKey: string;
+    actions: (going: boolean) => ViewAction[];
+  },
+): ViewTreeItem {
+  const notes = builders.notesOf(entry);
+  const going = entry.tasks.some((task) => running.has(taskKey(task)));
+  const baseLabel = opts.originRel
+    ? builderLabel(entry.builder.id) + " · " + opts.originRel
+    : builderLabel(entry.builder.id);
+  const description = going
+    ? say("builder.runningMark")
+    : notes.length
+      ? (opts.originRel ? opts.originRel + " · " + notes.join(" · ") : notes.join(" · "))
+      : baseLabel;
+  const rows: ViewTreeItem[] = entry.tasks.map((task) => {
+    const key = taskKey(task);
+    const was = history[key];
+    const isRunning = running.has(key);
+    let mark = "";
+    if (isRunning) {
+      mark = say("builder.runningMark");
+    } else if (was) {
+      const dur = formatDuration(was.seconds);
+      if (was.stopped) {
+        mark = say("builder.stopped");
+      } else if (was.code === 0) {
+        mark = dur ? "✓ " + dur : "✓";
+      } else {
+        const parts = [dur ? "✗ " + dur : "✗"];
+        if (was.problems) parts.push(was.problems + " " + say("builder.problems"));
+        mark = parts.join(" · ");
+      }
+    }
+    const isBuild = key === opts.builtKey;
+    const detail = mark || (isBuild ? say("builder.defaultBuild") : "");
+    return {
+      key,
+      label: task.label,
+      description: detail,
+      onClick: () => {
+        show = key;
+        commandOpen = true;
+        void renderList();
+      },
+      actions: isRunning
+        ? [{
+          icon: "x",
+          tooltip: say("builder.stop") + ": " + task.label,
+          onClick: () => { void stopTask(key); },
+        }]
+        : [{
+          icon: "send",
+          tooltip: say("builder.runOne") + ": " + commandOf(task),
+          onClick: () => { void runAndShow(task); },
+        }],
+    };
+  });
+  return {
+    key: opts.key,
+    label: entry.rough.title || folderName(opts.root),
+    description,
+    open: true,
+    actions: opts.actions(going),
+    children: rows,
+  };
+}
+
 async function renderListNow(): Promise<void> {
   // Another window coming forward asks for a panel of its own folder, and
   // the scan in hand is the one before it. It is started here, and what
@@ -477,13 +665,13 @@ async function renderListNow(): Promise<void> {
   }
 
   const children: ViewNode[] = [];
-  const reload = {
+  const reload: ViewAction = {
     icon: "refresh",
     tooltip: say("builder.reload"),
     onClick: () => { void scanFolder(); },
   };
 
-  if (scanning && !findings.length) {
+  if (scanning && !findings.length && !extra.length) {
     await views.render("builder.list", {
       type: "stack",
       gap: 6,
@@ -494,7 +682,7 @@ async function renderListNow(): Promise<void> {
     return;
   }
 
-  if (!findings.length) {
+  if (!findings.length && !extra.length) {
     // No build system: the view keeps its place and its button, and says
     // what is looked for, rather than standing empty with no way on. A
     // scan that failed says that instead, and keeps the reason.
@@ -522,86 +710,42 @@ async function renderListNow(): Promise<void> {
 
   // One node per build system, each folding: a folder of a dozen targets
   // gives its room to the result when they are not wanted.
-  const items = findings.map((entry) => {
-    const notes = builders.notesOf(entry);
-    const going = entry.tasks.some((task) => running.has(taskKey(task)));
-    // The group is the project, and its row says which build system read
-    // it: a folder of three build systems names one project three times
-    // otherwise, which says less than the build system does. What is wrong
-    // with the project is more to the point than either.
-    const description = going
-      ? say("builder.runningMark")
-      : notes.length
-        ? notes.join(" · ")
-        : builderLabel(entry.builder.id);
-    const rows = entry.tasks.map((task) => {
-      const key = taskKey(task);
-      const was = history[key];
-      const isRunning = running.has(key);
-      let mark = "";
-      if (isRunning) {
-        mark = say("builder.runningMark");
-      } else if (was) {
-        const dur = formatDuration(was.seconds);
-        if (was.stopped) {
-          mark = say("builder.stopped");
-        } else if (was.code === 0) {
-          mark = dur ? "✓ " + dur : "✓";
-        } else {
-          const parts = [dur ? "✗ " + dur : "✗"];
-          if (was.problems) parts.push(was.problems + " " + say("builder.problems"));
-          mark = parts.join(" · ");
-        }
-      }
-      // A row says its task's name, and how its last run went. Which build
-      // system it is of, its group says; what it would run, the log of a
-      // run says, and the tooltip of its button names the command, since a
-      // row of a view takes no tooltip of its own.
-      //
-      // The one Build runs says so, which a person looking for the button
-      // to press is the one thing they need from this list.
-      const isBuild = key === built;
-      const detail = mark || (isBuild ? say("builder.defaultBuild") : "");
-      return {
-        key,
-        label: task.label,
-        description: detail,
-        onClick: () => {
-          show = key;
-          // A row chosen again is a person asking for that task, so the
-          // line it runs is shown again, even if it was put away.
-          commandOpen = true;
-          void renderList();
-        },
-        actions: isRunning
-          ? [{
-            icon: "x",
-            tooltip: say("builder.stop") + ": " + task.label,
-            onClick: () => { void stopTask(key); },
-          }]
-          : [{
-            // send, and not a check or a terminal: a row runs the task, so
-            // a check would say it is already done, and a terminal would
-            // say it opens one, which it does not.
-            icon: "send",
-            tooltip: say("builder.runOne") + ": " + commandOf(task),
-            onClick: () => { void runAndShow(task); },
-          }],
-      };
-    });
-    return {
+  const items: ViewTreeItem[] = findings.map((entry) =>
+    buildGroupItem(entry, {
       key: "builder-" + entry.builder.id,
-      // The project's own name when its build system says one, else the
-      // folder's: a group named for its build system says what the
-      // description already says, and a folder of one project has one of
-      // those names.
-      label: entry.rough.title || folderName(scanRoot),
-      description,
-      open: true,
-      actions: [reload],
-      children: rows,
-    };
-  });
+      root: scanRoot,
+      builtKey: built,
+      actions: () => [reload],
+    }),
+  );
+
+  for (const item of extra) {
+    for (const entry of item.found) {
+      items.push(
+        buildGroupItem(entry, {
+          key: "extra-" + item.rel + "-" + entry.builder.id,
+          root: item.root,
+          originRel: item.rel,
+          builtKey: built,
+          actions: (going) => {
+            const list: ViewAction[] = [{
+              icon: "refresh",
+              tooltip: say("builder.reload"),
+              onClick: () => { void scanExtraFolder(item.root); },
+            }];
+            if (!going) {
+              list.push({
+                icon: "x",
+                tooltip: say("builder.removeExtra"),
+                onClick: () => { removeExtraEntry(item.root, entry.builder.id); },
+              });
+            }
+            return list;
+          },
+        }),
+      );
+    }
+  }
 
   children.push({ type: "tree", items });
 
@@ -1215,7 +1359,8 @@ async function runTaskNow(task: Task): Promise<boolean> {
   // The row of the result comes at once, before the program is even
   // started: a task of a minute shows where its output will be, turning.
   const key = taskKey(task);
-  const run: Log = { label: task.label, body: "", running: true, code: -1, full: "", raw: "", cwd: cwd.text };
+  const runLabel = task.origin ? task.origin + " · " + task.label : task.label;
+  const run: Log = { label: runLabel, body: "", running: true, code: -1, full: "", raw: "", cwd: cwd.text };
   logs.set(key, run);
   show = key;
   tabDirtyBlocked = false;
@@ -1295,9 +1440,16 @@ async function runTaskNow(task: Task): Promise<boolean> {
   return !userStopped && code === 0;
 }
 
-// allTasks are the tasks of the folder, the default build first.
+// allTasks are the tasks of the folder, the default build first, followed by
+// tasks from folders scanned on demand via Explorer.
 function allTasks(): Task[] {
-  return scanned ? builders.allTasks(scanned) : [];
+  const out = scanned ? builders.allTasks(scanned) : [];
+  for (const item of extra) {
+    for (const entry of item.found) {
+      for (const task of entry.tasks) out.push(task);
+    }
+  }
+  return out;
 }
 
 // pickTask shows the tasks, the default build first.
@@ -1321,16 +1473,15 @@ async function pickTask(): Promise<Task | undefined> {
   // A label of a build system's own would be the same for two of them,
   // as every build system names its build "build", so the name says which
   // one: a person picking a task picks the build system's.
-  const name = (task: Task) => (task.builder ? builderLabel(task.builder) + " · " + task.label : task.label);
   const chose = await window.pick(
     order.map((task) => {
       const g = groupKind(task.group);
-      return { label: name(task), description: g.isDefault ? say("builder.defaultBuild") : g.kind || task.detail || "" };
+      return { label: taskDisplayName(task), description: g.isDefault ? say("builder.defaultBuild") : g.kind || task.detail || "" };
     }),
     { placeholder: say("builder.runOne") },
   );
   if (!chose) return undefined;
-  return order.find((task) => name(task) === chose.label);
+  return order.find((task) => taskDisplayName(task) === chose.label);
 }
 
 // byGroup is the task of a group: the default of it, else the first.
@@ -1404,7 +1555,7 @@ commands.register("builder.stop", async () => {
   const chose = await window.pick(
     keys.map((k) => {
       const task = taskAt(k);
-      return { label: task ? (task.builder ? builderLabel(task.builder) + " · " + task.label : task.label) : k, description: k };
+      return { label: task ? taskDisplayName(task) : k, description: k };
     }),
     { placeholder: say("builder.stop") },
   );
@@ -1439,6 +1590,10 @@ commands.register("builder.showList", async () => {
 
 commands.register("builder.openOutput", async () => {
   await openOutput();
+});
+
+commands.register("builder.scanFolderAt", async (arg?: string) => {
+  await scanExtraFolder(arg);
 });
 
 // builder.inspect reads a build system's own program for the targets its
@@ -1522,6 +1677,7 @@ settings.onChange(() => {
 events.on("workspace.changed", () => {
   scanned = null;
   findings = [];
+  extra = [];
   scanRoot = "";
   ranPaths = [];
   logs.clear();

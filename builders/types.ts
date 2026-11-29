@@ -24,6 +24,9 @@ export interface Task {
   // builder names the build system the task came from: the panel groups by
   // it, and .mayoi/builders.json turns one off by it.
   builder?: BuilderId;
+  // origin is the subfolder path relative to the workspace root for tasks
+  // scanned from Explorer context menus; empty for workspace-root tasks.
+  origin?: string;
 }
 
 export interface Matcher {

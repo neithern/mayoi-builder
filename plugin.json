@@ -52,6 +52,7 @@
     "onCommand:builder.rerunLast",
     "onCommand:builder.reload",
     "onCommand:builder.openOutput",
+    "onCommand:builder.scanFolderAt",
     "onView:builder.list"
   ],
   "contributes": {
@@ -109,6 +110,12 @@
         "title": "Show Build Output",
         "title:zh-Hans": "显示构建输出",
         "title:ja": "ビルド出力を表示"
+      },
+      {
+        "id": "builder.scanFolderAt",
+        "title": "Scan Builders",
+        "title:zh-Hans": "扫描构建器",
+        "title:ja": "ビルダーをスキャン"
       }
     ],
     "menus": {
@@ -133,6 +140,11 @@
         },
         {
           "command": "builder.reload"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "builder.scanFolderAt"
         }
       ]
     },
