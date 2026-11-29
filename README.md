@@ -183,10 +183,11 @@ Optional, in the folder. Comments and trailing commas are allowed.
 - **An Android project without an SDK says so, and cannot build.**
   `local.properties` naming `sdk.dir` is what the panel looks for; the
   `ANDROID_HOME` variable is not visible to a plugin.
-- **The log cannot scroll on its own.** A view has one scroll for its
-  whole tree, and a `code` node has no height of its own, so a long log
-  and the task list share it: the panel keeps the last 15 lines, and
-  **Full Log** opens the rest.
+- **The log cannot scroll on its own in the native panel.** A view has one
+  scroll for its whole tree and a `code` node has no height of its own, so
+  the sidebar no longer renders inline log previews; output streams to a
+  split editor tab (auto-scrolling to the bottom) or the optional WebView
+  panel instead.
 - **A task's command is selected and copied, not copied by a button.**
   Mayoi's plugin API has no clipboard, and the Copy Code button that a
   Markdown preview has is drawn by another renderer that a plugin's view
@@ -195,6 +196,30 @@ Optional, in the folder. Comments and trailing commas are allowed.
   read-only state. The plugin asks for the same tab each time and Mayoi
   refuses to replace one that has unsaved edits, so a change made by hand
   is never overwritten by the next run.
+
+### Mayoi platform notes
+
+Issues and limits encountered in Mayoi's plugin host while building this
+plugin:
+
+- **Process & streaming:** `process.run` only returns buffered output after
+  the process exits, and there is no streaming `spawn` or plugin-controlled
+  terminal API yet. Live output is emulated via a background subshell writing
+  to a temp log (with `stdbuf`/`script` to disable block buffering) and
+  incremental polling.
+- **WebView:**
+  - `webview.post` shares a `string` `message` field with `window.notify` in
+    Mayoi's host (`pluginapi.go`), so passing a plain JS object fails JSON
+    unmarshalling; payloads must be serialized with `JSON.stringify`.
+  - `plugins.reload` keeps existing open WebView instances alive, which can
+    serve stale HTML until the panel is explicitly closed and reopened.
+  - WebViews can only open in the sidebar; split editor tabs (`beside` /
+    `location: "tab"`) are not supported yet.
+- **Context menus & settings:**
+  - `contributes.menus` ignores `when` clauses, so `explorer/context` items
+    appear on both files and folders (clicking a file shows a notice).
+  - `contributes.settings` does not yet support localized `description` or
+    `enum` labels; manifest strings are shown verbatim in the settings page.
 
 ## One plugin, every window
 
