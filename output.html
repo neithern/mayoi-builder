@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Build Output</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-bar: #f5f5f7;
+    --bg-hover: #e8e8ed;
+    --border: #e0e0e5;
+    --fg: #1d1d1f;
+    --fg-muted: #6e6e73;
+    --accent: #0066cc;
+    --ok: #1a7f37;
+    --err: #cf222e;
+    --warn: #9a6700;
+    --link: #0969da;
+    --btn-bg: #ffffff;
+    --btn-border: #d0d0d7;
+    --input-bg: #ffffff;
+    --ansi-0: #24292f; --ansi-1: #cf222e; --ansi-2: #116329; --ansi-3: #9a6700;
+    --ansi-4: #0969da; --ansi-5: #8250df; --ansi-6: #1b7c83; --ansi-7: #57606a;
+    --ansi-8: #6e7781; --ansi-9: #a40e26; --ansi-10: #1a7f37; --ansi-11: #bf8700;
+    --ansi-12: #218bff; --ansi-13: #a475f9; --ansi-14: #3192aa; --ansi-15: #1f2328;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #16171b;
+      --bg-bar: #1e2026;
+      --bg-hover: #2a2d36;
+      --border: #2c2f38;
+      --fg: #e4e6eb;
+      --fg-muted: #8b919e;
+      --accent: #4c9aff;
+      --ok: #3fb950;
+      --err: #f85149;
+      --warn: #d29922;
+      --link: #58a6ff;
+      --btn-bg: #242730;
+      --btn-border: #363a47;
+      --input-bg: #16171b;
+      --ansi-0: #484f58; --ansi-1: #ff7b72; --ansi-2: #3fb950; --ansi-3: #d29922;
+      --ansi-4: #58a6ff; --ansi-5: #bc8cff; --ansi-6: #39c5cf; --ansi-7: #b1bac4;
+      --ansi-8: #6e7681; --ansi-9: #ffa198; --ansi-10: #56d364; --ansi-11: #e3b341;
+      --ansi-12: #79c0ff; --ansi-13: #d2a8ff; --ansi-14: #56d4dd; --ansi-15: #f0f6fc;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #16171b;
+    --bg-bar: #1e2026;
+    --bg-hover: #2a2d36;
+    --border: #2c2f38;
+    --fg: #e4e6eb;
+    --fg-muted: #8b919e;
+    --accent: #4c9aff;
+    --ok: #3fb950;
+    --err: #f85149;
+    --warn: #d29922;
+    --link: #58a6ff;
+    --btn-bg: #242730;
+    --btn-border: #363a47;
+    --input-bg: #16171b;
+    --ansi-0: #484f58; --ansi-1: #ff7b72; --ansi-2: #3fb950; --ansi-3: #d29922;
+    --ansi-4: #58a6ff; --ansi-5: #bc8cff; --ansi-6: #39c5cf; --ansi-7: #b1bac4;
+    --ansi-8: #6e7681; --ansi-9: #ffa198; --ansi-10: #56d364; --ansi-11: #e3b341;
+    --ansi-12: #79c0ff; --ansi-13: #d2a8ff; --ansi-14: #56d4dd; --ansi-15: #f0f6fc;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    font-size: 12px;
+    overflow: hidden;
+  }
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    position: relative;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .title-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .title {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    background: var(--bg-hover);
+    color: var(--fg-muted);
+  }
+  .badge.running { color: var(--accent); }
+  .badge.ok { color: var(--ok); }
+  .badge.err { color: var(--err); }
+  .badge.stopped { color: var(--warn); }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .filter {
+    flex: 1;
+    min-width: 0;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid var(--btn-border);
+    background: var(--input-bg);
+    color: var(--fg);
+    font-size: 11.5px;
+    outline: none;
+  }
+  .filter:focus { border-color: var(--accent); }
+
+  button {
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 5px;
+    border: 1px solid var(--btn-border);
+    background: var(--btn-bg);
+    color: var(--fg);
+    font-size: 11.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  button:hover { background: var(--bg-hover); }
+  button.active {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  button.danger {
+    color: var(--err);
+    border-color: var(--err);
+  }
+  button.hidden { display: none; }
+
+  .output {
+    flex: 1;
+    overflow: auto;
+    padding: 8px 10px 28px 10px;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 11.5px;
+    line-height: 1.5;
+    tab-size: 4;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+  .line { min-height: 1.5em; }
+  .line.hidden { display: none; }
+  .empty {
+    color: var(--fg-muted);
+    padding: 20px 8px;
+    text-align: center;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  }
+  .file-link {
+    color: var(--link);
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .file-link:hover { text-decoration-style: solid; }
+
+  .jump-bottom {
+    position: absolute;
+    right: 12px;
+    bottom: 10px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    display: none;
+  }
+  .jump-bottom.visible { display: inline-flex; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <button id="btn-back" title="Back">&#8592;</button>
+    <div class="title-wrap">
+      <span id="title" class="title">Build Output</span>
+      <span id="badge" class="badge"></span>
+    </div>
+    <button id="btn-stop" class="danger hidden">Stop</button>
+    <button id="btn-tab" title="Open in Tab">Tab</button>
+    <button id="btn-clear" title="Clear">Clear</button>
+  </div>
+  <div class="toolbar">
+    <input id="filter" class="filter" type="search" placeholder="Filter output…" />
+    <button id="btn-follow" class="active">Auto-scroll</button>
+  </div>
+  <div id="output" class="output">
+    <div id="empty" class="empty">No build output yet</div>
+  </div>
+  <button id="btn-bottom" class="jump-bottom">&#8595; Bottom</button>
+</div>
+
+<script>
+(function () {
+  const MAX_LINES = 5000;
+  const outputEl = document.getElementById("output");
+  const emptyEl = document.getElementById("empty");
+  const titleEl = document.getElementById("title");
+  const badgeEl = document.getElementById("badge");
+  const filterEl = document.getElementById("filter");
+  const btnBack = document.getElementById("btn-back");
+  const btnStop = document.getElementById("btn-stop");
+  const btnTab = document.getElementById("btn-tab");
+  const btnClear = document.getElementById("btn-clear");
+  const btnFollow = document.getElementById("btn-follow");
+  const btnBottom = document.getElementById("btn-bottom");
+
+  let autoScroll = true;
+  let filterText = "";
+  let lineCount = 0;
+  let currentLineEl = null;
+  let currentLineRaw = "";
+  let currentAnsi = { fg: null, bg: null, bold: false, dim: false, italic: false, underline: false };
+
+  const post = (msg) => {
+    if (window.mayoi && typeof window.mayoi.post === "function") {
+      window.mayoi.post(msg);
+    }
+  };
+
+  function setAutoScroll(on) {
+    autoScroll = on;
+    btnFollow.classList.toggle("active", autoScroll);
+    btnBottom.classList.toggle("visible", !autoScroll && outputEl.scrollHeight > outputEl.clientHeight + 24);
+    if (autoScroll) {
+      outputEl.scrollTop = outputEl.scrollHeight;
+    }
+  }
+
+  outputEl.addEventListener("scroll", () => {
+    const dist = outputEl.scrollHeight - outputEl.scrollTop - outputEl.clientHeight;
+    if (dist > 28 && autoScroll) {
+      setAutoScroll(false);
+    } else if (dist <= 8 && !autoScroll) {
+      setAutoScroll(true);
+    }
+  });
+
+  btnFollow.addEventListener("click", () => setAutoScroll(!autoScroll));
+  btnBottom.addEventListener("click", () => setAutoScroll(true));
+  btnBack.addEventListener("click", () => post({ type: "back" }));
+  btnStop.addEventListener("click", () => post({ type: "stop" }));
+  btnTab.addEventListener("click", () => post({ type: "openTab" }));
+  btnClear.addEventListener("click", () => post({ type: "clear" }));
+
+  filterEl.addEventListener("input", () => {
+    filterText = filterEl.value.trim().toLowerCase();
+    applyFilterAll();
+  });
+
+  function applyFilterToLine(el) {
+    if (!filterText) {
+      el.classList.remove("hidden");
+      return;
+    }
+    const plain = el.dataset.plain || "";
+    el.classList.toggle("hidden", !plain.toLowerCase().includes(filterText));
+  }
+
+  function applyFilterAll() {
+    const nodes = outputEl.querySelectorAll(".line");
+    for (let i = 0; i < nodes.length; i++) {
+      applyFilterToLine(nodes[i]);
+    }
+    if (autoScroll) outputEl.scrollTop = outputEl.scrollHeight;
+  }
+
+  function ansi256Color(n) {
+    if (n < 16) return "var(--ansi-" + n + ")";
+    if (n >= 232) {
+      const v = 8 + (n - 232) * 10;
+      return "rgb(" + v + "," + v + "," + v + ")";
+    }
+    const idx = n - 16;
+    const r = Math.floor(idx / 36);
+    const g = Math.floor((idx % 36) / 6);
+    const b = idx % 6;
+    const toVal = (c) => (c === 0 ? 0 : 55 + c * 40);
+    return "rgb(" + toVal(r) + "," + toVal(g) + "," + toVal(b) + ")";
+  }
+
+  function applySGR(codes) {
+    if (!codes.length) codes = [0];
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i];
+      if (c === 0) {
+        currentAnsi = { fg: null, bg: null, bold: false, dim: false, italic: false, underline: false };
+      } else if (c === 1) currentAnsi.bold = true;
+      else if (c === 2) currentAnsi.dim = true;
+      else if (c === 3) currentAnsi.italic = true;
+      else if (c === 4) currentAnsi.underline = true;
+      else if (c === 22) { currentAnsi.bold = false; currentAnsi.dim = false; }
+      else if (c === 23) currentAnsi.italic = false;
+      else if (c === 24) currentAnsi.underline = false;
+      else if (c >= 30 && c <= 37) currentAnsi.fg = "var(--ansi-" + (c - 30) + ")";
+      else if (c === 39) currentAnsi.fg = null;
+      else if (c >= 40 && c <= 47) currentAnsi.bg = "var(--ansi-" + (c - 40) + ")";
+      else if (c === 49) currentAnsi.bg = null;
+      else if (c >= 90 && c <= 97) currentAnsi.fg = "var(--ansi-" + (c - 90 + 8) + ")";
+      else if (c >= 100 && c <= 107) currentAnsi.bg = "var(--ansi-" + (c - 100 + 8) + ")";
+      else if (c === 38 || c === 48) {
+        const isFg = c === 38;
+        if (codes[i + 1] === 5 && i + 2 < codes.length) {
+          const col = ansi256Color(codes[i + 2]);
+          if (isFg) currentAnsi.fg = col; else currentAnsi.bg = col;
+          i += 2;
+        } else if (codes[i + 1] === 2 && i + 4 < codes.length) {
+          const col = "rgb(" + codes[i + 2] + "," + codes[i + 3] + "," + codes[i + 4] + ")";
+          if (isFg) currentAnsi.fg = col; else currentAnsi.bg = col;
+          i += 4;
+        }
+      }
+    }
+  }
+
+  // Matches:
+  // 1) Python: File "path/file.py", line 42
+  // 2) MSVC/TS: path/file.ts(42,10) or path/file.ts(42)
+  // 3) GCC/Clang/Cargo/Go/Swift: path/file.rs:42:10 or path/file.go:42
+  const FILE_RE =
+    /File "([^"\n]+)", line (\d+)|((?:[A-Za-z]:)?(?:\/|\.\.?\/|[A-Za-z0-9_@.-]+\/)[A-Za-z0-9_@.+\\/-]+\.[A-Za-z0-9]+)\((\d+)(?:,(\d+))?\)|((?:[A-Za-z]:)?(?:\/|\.\.?\/|[A-Za-z0-9_@.-]+\/)[A-Za-z0-9_@.+\\/-]+\.[A-Za-z0-9]+):(\d+)(?::(\d+))?/g;
+
+  function appendLinkedText(parent, text, style) {
+    FILE_RE.lastIndex = 0;
+    let last = 0;
+    let m;
+    while ((m = FILE_RE.exec(text)) !== null) {
+      const full = m[0];
+      const start = m.index;
+      // Skip URLs like https://example.com:443
+      if (start >= 2 && text.slice(Math.max(0, start - 8), start).includes("://")) {
+        continue;
+      }
+      if (start > last) {
+        parent.appendChild(styledSpan(text.slice(last, start), style));
+      }
+      const filePath = m[1] || m[3] || m[6];
+      const lineNum = parseInt(m[2] || m[4] || m[7], 10) || 1;
+      const colNum = parseInt(m[5] || m[8] || "0", 10) || 0;
+      const a = document.createElement("span");
+      a.className = "file-link";
+      a.textContent = full;
+      a.title = filePath + ":" + lineNum + (colNum ? ":" + colNum : "");
+      if (style.bold) a.style.fontWeight = "600";
+      a.addEventListener("click", () => {
+        post({ type: "openFile", path: filePath, line: lineNum, column: colNum });
+      });
+      parent.appendChild(a);
+      last = start + full.length;
+    }
+    if (last < text.length) {
+      parent.appendChild(styledSpan(text.slice(last), style));
+    }
+  }
+
+  function styledSpan(text, style) {
+    if (!style.fg && !style.bg && !style.bold && !style.dim && !style.italic && !style.underline) {
+      return document.createTextNode(text);
+    }
+    const span = document.createElement("span");
+    span.textContent = text;
+    if (style.fg) span.style.color = style.fg;
+    if (style.bg) span.style.backgroundColor = style.bg;
+    if (style.bold) span.style.fontWeight = "600";
+    if (style.dim) span.style.opacity = "0.7";
+    if (style.italic) span.style.fontStyle = "italic";
+    if (style.underline) span.style.textDecoration = "underline";
+    return span;
+  }
+
+  function renderAnsiInto(el, rawLine) {
+    el.textContent = "";
+    // Remove OSC sequences, macOS `script` EOF echo (^D\b\b), and stray CR/BS/EOT
+    const cleanOsc = rawLine
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+      .replace(/\^D\x08+/g, "")
+      .replace(/[\x04\x08\r]/g, "");
+    const re = /\x1b\[([0-9;?]*)([ -/]*[@-~])/g;
+    let last = 0;
+    let plain = "";
+    let m;
+    while ((m = re.exec(cleanOsc)) !== null) {
+      if (m.index > last) {
+        const seg = cleanOsc.slice(last, m.index);
+        plain += seg;
+        appendLinkedText(el, seg, currentAnsi);
+      }
+      if (m[2] === "m" && !m[1].includes("?")) {
+        const parts = m[1] === "" ? [0] : m[1].split(";").map((x) => parseInt(x, 10) || 0);
+        applySGR(parts);
+      }
+      last = m.index + m[0].length;
+    }
+    if (last < cleanOsc.length) {
+      const seg = cleanOsc.slice(last);
+      plain += seg;
+      appendLinkedText(el, seg, currentAnsi);
+    }
+    el.dataset.plain = plain;
+    applyFilterToLine(el);
+  }
+
+  function ensureLine() {
+    if (!currentLineEl) {
+      emptyEl.style.display = "none";
+      currentLineEl = document.createElement("div");
+      currentLineEl.className = "line";
+      outputEl.appendChild(currentLineEl);
+      lineCount++;
+      while (lineCount > MAX_LINES && outputEl.firstElementChild && outputEl.firstElementChild !== emptyEl) {
+        outputEl.removeChild(outputEl.firstElementChild);
+        lineCount--;
+      }
+    }
+  }
+
+  function appendChunk(chunk) {
+    if (!chunk) return;
+    const normalized = chunk.replace(/\r\n/g, "\n");
+    const parts = normalized.split("\n");
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) {
+        // Finalize previous line and start a new one
+        currentLineEl = null;
+        currentLineRaw = "";
+      }
+      const part = parts[i];
+      if (i === parts.length - 1 && part === "") {
+        continue;
+      }
+      ensureLine();
+      currentLineRaw += part;
+      // Preserve ANSI state at line start when re-rendering a partial line
+      const savedAnsi = Object.assign({}, currentAnsi);
+      renderAnsiInto(currentLineEl, currentLineRaw);
+      if (i === parts.length - 1) {
+        // Partial line may receive more chunks before newline; restore start-of-line state
+        currentAnsi = savedAnsi;
+      }
+    }
+    if (autoScroll) {
+      outputEl.scrollTop = outputEl.scrollHeight;
+    } else if (outputEl.scrollHeight > outputEl.clientHeight + 24) {
+      btnBottom.classList.add("visible");
+    }
+  }
+
+  function resetOutput() {
+    const lines = outputEl.querySelectorAll(".line");
+    for (let i = 0; i < lines.length; i++) lines[i].remove();
+    lineCount = 0;
+    currentLineEl = null;
+    currentLineRaw = "";
+    currentAnsi = { fg: null, bg: null, bold: false, dim: false, italic: false, underline: false };
+    emptyEl.style.display = "";
+    btnBottom.classList.remove("visible");
+  }
+
+  function updateHeader(meta) {
+    if (!meta) return;
+    if (meta.title !== undefined) titleEl.textContent = meta.title || "Build Output";
+    if (meta.status !== undefined) {
+      badgeEl.textContent = meta.status || "";
+      badgeEl.style.display = meta.status ? "" : "none";
+      badgeEl.className = "badge" + (meta.state ? " " + meta.state : "");
+    }
+    btnStop.classList.toggle("hidden", !meta.running);
+  }
+
+  function applyLabels(labels) {
+    if (!labels) return;
+    if (labels.back) btnBack.title = labels.back;
+    if (labels.stop) {
+      btnStop.textContent = labels.stop;
+      btnStop.title = labels.stop;
+    }
+    if (labels.tabBtn) btnTab.textContent = labels.tabBtn;
+    if (labels.openTab) btnTab.title = labels.openTab;
+    if (labels.clear) {
+      btnClear.textContent = labels.clear;
+      btnClear.title = labels.clear;
+    }
+    if (labels.autoScroll) {
+      btnFollow.textContent = labels.autoScroll;
+      btnFollow.title = labels.autoScroll;
+    }
+    if (labels.filterPlaceholder) filterEl.placeholder = labels.filterPlaceholder;
+    if (labels.noOutput) emptyEl.textContent = labels.noOutput;
+    if (labels.scrollBottom) btnBottom.textContent = "\u2193 " + labels.scrollBottom;
+  }
+
+  let initialized = false;
+  let bound = false;
+  let readyAttempts = 0;
+  let readyTimer = null;
+
+  function stopReadyRetry() {
+    if (readyTimer) {
+      clearInterval(readyTimer);
+      readyTimer = null;
+    }
+  }
+
+  function handleMessage(msg) {
+    if (typeof msg === "string") {
+      try {
+        msg = JSON.parse(msg);
+      } catch {
+        return;
+      }
+    }
+    if (!msg || typeof msg !== "object") return;
+    switch (msg.type) {
+      case "theme":
+        document.documentElement.dataset.theme = msg.dark ? "dark" : "light";
+        break;
+      case "init":
+        initialized = true;
+        stopReadyRetry();
+        if (typeof msg.dark === "boolean") {
+          document.documentElement.dataset.theme = msg.dark ? "dark" : "light";
+        }
+        applyLabels(msg.labels);
+        resetOutput();
+        updateHeader(msg.meta);
+        if (msg.text) appendChunk(msg.text);
+        post({ type: "ack" });
+        break;
+      case "append":
+        appendChunk(msg.chunk);
+        break;
+      case "status":
+        updateHeader(msg.meta);
+        break;
+      case "clear":
+        resetOutput();
+        updateHeader(msg.meta);
+        break;
+    }
+  }
+
+  function attachBridge() {
+    if (!bound && window.mayoi && typeof window.mayoi.onMessage === "function") {
+      bound = true;
+      window.mayoi.onMessage(handleMessage);
+      post({ type: "ready" });
+      return true;
+    }
+    return bound;
+  }
+
+  function sendReady() {
+    if (initialized || readyAttempts >= 40) {
+      stopReadyRetry();
+      return;
+    }
+    readyAttempts++;
+    if (attachBridge() && !initialized && readyAttempts % 3 === 0) {
+      post({ type: "ready" });
+    }
+  }
+
+  attachBridge();
+  readyTimer = setInterval(sendReady, 60);
+})();
+</script>
+</body>
+</html>

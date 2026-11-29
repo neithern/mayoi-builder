@@ -38,6 +38,15 @@ const en: Table = {
   "builder.missingSdk": "not set up, so a build cannot run",
   "builder.problems": "problems",
   "builder.defaultBuild": "default",
+  "builder.output": "Build Output",
+  "builder.openWebview": "Open in WebView",
+  "builder.openTab": "Open in Tab",
+  "builder.tabBtn": "Tab",
+  "builder.backToList": "Builders",
+  "builder.autoScroll": "Auto-scroll",
+  "builder.filterPlaceholder": "Filter output…",
+  "builder.noOutput": "No build output yet",
+  "builder.scrollBottom": "Jump to bottom",
 };
 
 const zhHans: Table = {
@@ -71,6 +80,15 @@ const zhHans: Table = {
   "builder.missingSdk": "未配置，无法构建",
   "builder.problems": "个问题",
   "builder.defaultBuild": "默认",
+  "builder.output": "构建输出",
+  "builder.openWebview": "在 WebView 中打开",
+  "builder.openTab": "在原生标签页打开",
+  "builder.tabBtn": "标签页",
+  "builder.backToList": "返回构建器",
+  "builder.autoScroll": "自动滚底",
+  "builder.filterPlaceholder": "过滤输出…",
+  "builder.noOutput": "暂无构建输出",
+  "builder.scrollBottom": "回到底部",
 };
 
 const ja: Table = {
@@ -104,6 +122,15 @@ const ja: Table = {
   "builder.missingSdk": "未設定のためビルドできません",
   "builder.problems": "件の問題",
   "builder.defaultBuild": "既定",
+  "builder.output": "ビルド出力",
+  "builder.openWebview": "WebView で開く",
+  "builder.openTab": "タブで開く",
+  "builder.tabBtn": "タブ",
+  "builder.backToList": "ビルダーへ戻る",
+  "builder.autoScroll": "自動スクロール",
+  "builder.filterPlaceholder": "出力を絞り込み…",
+  "builder.noOutput": "ビルド出力はまだありません",
+  "builder.scrollBottom": "末尾へ移動",
 };
 
 const tables: { [tag: string]: Table } = {

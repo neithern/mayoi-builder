@@ -9,7 +9,21 @@
 // Everything below marked "ported from mayoi-tasks" is that plugin's code,
 // kept as it was so that a fix to one can be read against the other.
 
-import { commands, editor, events, languages, process, views, window, workspace, type Diagnostic, type ViewNode } from "mayoi";
+import {
+  commands,
+  editor,
+  events,
+  languages,
+  process,
+  settings,
+  views,
+  webview,
+  window,
+  workspace,
+  type Diagnostic,
+  type ViewNode,
+  type Webview,
+} from "mayoi";
 import { t as say } from "./i18n";
 import * as builders from "./builders";
 import type { Task, Matcher } from "./builders/types";
@@ -30,6 +44,8 @@ interface Log {
   label: string;
   body: string;
   full: string;
+  raw: string;
+  cwd?: string;
   running: boolean;
   code: number;
   stopped?: boolean;
@@ -74,16 +90,41 @@ const logs = new Map<string, Log>();
 // show is the task whose log the view shows, "" for none.
 let show = "";
 
+// Output mode & WebView / native Tab streaming state.
+type OutputMode = "tab" | "webview";
+let outputPanel: Webview | null = null;
+let outputPanelBound = false;
+let outputPanelReady = false;
+let outputPanelKey = "";
+let outputPanelFresh = false;
+let currentDark: boolean | undefined;
+
+let tabStreamKey = "";
+let tabDirtyBlocked = false;
+let tabLastWrite = 0;
+
+function outputMode(): OutputMode {
+  try {
+    const v = settings.get<string>("outputMode");
+    return v === "webview" || v === "WebView 面板" ? "webview" : "tab";
+  } catch {
+    return "tab";
+  }
+}
+
+function unbufferEnabled(): boolean {
+  try {
+    const v = settings.get<boolean>("unbufferOutput");
+    return v !== false;
+  } catch {
+    return true;
+  }
+}
+
 // commandOpen is whether the chosen task's line is shown above its log. A
 // person who has read it can put it away, and the row of the task brings
 // it back: it is a panel of its own, not a part of the log.
 let commandOpen = true;
-
-// logLines is how much of a task's log the panel shows, its end: a
-// build's failure is at the end, and the tasks above it keep their room.
-// It is declared here, above the first draw, since a const read before
-// its line is a ReferenceError, which would fail the plugin's load.
-const logLines = 15;
 
 // ranPaths are the files the run before found problems in.
 // ported from mayoi-tasks
@@ -121,6 +162,8 @@ function stripAnsi(text: string): string {
   return text
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\^D\x08+/g, "")
+    .replace(/[\x04\x08]/g, "")
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "");
 }
@@ -588,7 +631,6 @@ async function renderListNow(): Promise<void> {
 
   const shown = currentLog();
   if (shown) {
-    const lines = shown.body.split("\n");
     const dur = shown.seconds ? formatDuration(shown.seconds) : "";
     let status = "";
     if (shown.running) {
@@ -608,7 +650,11 @@ async function renderListNow(): Promise<void> {
       logActions.push({ icon: "x", tooltip: say("builder.stop"), onClick: () => { void stopTask(show); } });
     }
     logActions.push(
-      { icon: "search", tooltip: say("builder.openLog"), onClick: () => { void openLog(); } },
+      {
+        icon: outputMode() === "webview" ? "terminal" : "search",
+        tooltip: outputMode() === "webview" ? say("builder.openWebview") : say("builder.openTab"),
+        onClick: () => { void openOutput(); },
+      },
       { icon: "trash", tooltip: say("builder.clearLog"), onClick: () => { clearLog(); } },
     );
     children.push({
@@ -619,17 +665,10 @@ async function renderListNow(): Promise<void> {
         // two runs of one task keeps its width as the mark changes.
         label: shown.label + " · " + say("builder.log"),
         description: status,
+        onClick: () => { void openOutput(); },
         actions: logActions,
       }],
     });
-    // When a build fails with matched compiler/project errors (common with
-    // verbose tools like xcodebuild and gradle whose trailing lines are only
-    // summary footers), surface the matched error lines directly in the panel.
-    const preview =
-      !shown.running && !shown.stopped && shown.code !== 0 && shown.errors && shown.errors.length
-        ? shown.errors.slice(0, logLines).join("\n")
-        : lines.slice(-logLines).join("\n");
-    children.push({ type: "code", text: preview });
   }
   await views.render("builder.list", { type: "stack", gap: 6, children });
 }
@@ -641,51 +680,247 @@ function closeCommand(): void {
   void renderList();
 }
 
+function webviewLabels() {
+  return {
+    back: say("builder.backToList"),
+    stop: say("builder.stop"),
+    tabBtn: say("builder.tabBtn"),
+    openTab: say("builder.openTab"),
+    clear: say("builder.clearLog"),
+    autoScroll: say("builder.autoScroll"),
+    filterPlaceholder: say("builder.filterPlaceholder"),
+    noOutput: say("builder.noOutput"),
+    scrollBottom: say("builder.scrollBottom"),
+  };
+}
+
+function webviewMeta(key: string): { title: string; status: string; state: string; running: boolean } {
+  const l = key ? logs.get(key) : undefined;
+  if (!l) {
+    return { title: say("builder.output"), status: "", state: "", running: false };
+  }
+  const dur = l.seconds ? formatDuration(l.seconds) : "";
+  if (l.running) {
+    return { title: l.label, status: say("builder.running") + "…", state: "running", running: true };
+  }
+  if (l.stopped) {
+    return { title: l.label, status: dur ? say("builder.stopped") + " · " + dur : say("builder.stopped"), state: "stopped", running: false };
+  }
+  if (l.code === 0) {
+    return { title: l.label, status: dur ? "✓ " + dur : "✓", state: "ok", running: false };
+  }
+  const parts = ["✗ " + l.code];
+  if (dur) parts.push(dur);
+  if (l.problems) parts.push(l.problems + " " + say("builder.problems"));
+  return { title: l.label, status: parts.join(" · "), state: "err", running: false };
+}
+
+function postWebview(msg: unknown): void {
+  if (!outputPanel) return;
+  // Mayoi's pluginapi.go unmarshals the shared `message` field as a string
+  // before forwarding to webviewCall, so serialize structured payloads as a
+  // JSON string (output.html parses both strings and objects).
+  const payload = typeof msg === "string" ? msg : JSON.stringify(msg);
+  void outputPanel.post(payload).catch((err) => {
+    const s = String(err || "");
+    console.error("[builder] webview.post failed:", s);
+    if (s.includes("not open")) {
+      outputPanel = null;
+      outputPanelBound = false;
+      outputPanelReady = false;
+    }
+  });
+}
+
+function sendWebviewInit(key: string): void {
+  const l = key ? logs.get(key) : undefined;
+  postWebview({
+    type: "init",
+    dark: currentDark,
+    labels: webviewLabels(),
+    meta: webviewMeta(key),
+    text: l ? (l.raw || l.full || l.body) : "",
+  });
+}
+
+function streamToWebview(key: string, chunk: string): void {
+  if (!chunk || !outputPanel || outputPanelKey !== key) return;
+  postWebview({ type: "append", chunk });
+}
+
+function syncWebviewStatus(key: string): void {
+  if (!outputPanel || outputPanelKey !== key) return;
+  postWebview({ type: "status", meta: webviewMeta(key) });
+}
+
+async function openFileFromWebview(rawPath: string, line?: number, column?: number): Promise<void> {
+  if (!rawPath) return;
+  let target = rawPath.replace(/\\/g, "/");
+  if (!target.startsWith("/") && !/^[A-Za-z]:\//.test(target)) {
+    const l = outputPanelKey ? logs.get(outputPanelKey) : currentLog();
+    const base = l?.cwd || (await workspace.root()) || "";
+    if (base) {
+      target = base.replace(/\/+$/, "") + "/" + target.replace(/^\.\//, "");
+    }
+  }
+  try {
+    await workspace.open(target, { line: line && line > 0 ? line : undefined, column: column && column > 0 ? column : undefined });
+  } catch (e) {
+    await window.notify("Builders: " + String(e));
+  }
+}
+
+async function openWebviewOutput(key?: string): Promise<void> {
+  const targetKey = key || show || last;
+  if (targetKey) outputPanelKey = targetKey;
+  try {
+    // Mayoi keeps open webview instances across plugin reloads; destroy any
+    // stale instance once per plugin load so the latest output.html is loaded.
+    if (!outputPanelFresh) {
+      outputPanelFresh = true;
+      const stalePanel = await webview.open("builder.output", { title: say("builder.output") });
+      await stalePanel.close();
+    }
+    const panel = await webview.open("builder.output", { title: say("builder.output") });
+    outputPanel = panel;
+    outputPanelReady = false;
+    if (!outputPanelBound) {
+      outputPanelBound = true;
+      panel.onMessage((msg: any) => {
+        if (!msg || typeof msg !== "object") return;
+        switch (msg.type) {
+          case "ready":
+            outputPanelReady = true;
+            sendWebviewInit(outputPanelKey || show || last);
+            break;
+          case "ack":
+            outputPanelReady = true;
+            break;
+          case "back":
+            void views.reveal("builder.list");
+            break;
+          case "stop":
+            if (outputPanelKey) void stopTask(outputPanelKey);
+            break;
+          case "openTab":
+            void openLog(outputPanelKey || show);
+            break;
+          case "clear":
+            clearLog(outputPanelKey || show);
+            break;
+          case "openFile":
+            void openFileFromWebview(String(msg.path || ""), Number(msg.line) || 0, Number(msg.column) || 0);
+            break;
+        }
+      });
+    }
+    // Send init right away and retry briefly until the WebView finishes
+    // loading its HTML and acknowledges with ready/ack.
+    const initKey = outputPanelKey || show || last;
+    sendWebviewInit(initKey);
+    for (const delay of [100, 300, 600, 1200, 2000]) {
+      setTimeout(() => {
+        if (outputPanel && !outputPanelReady) {
+          sendWebviewInit(outputPanelKey || show || last);
+        }
+      }, delay);
+    }
+  } catch (e) {
+    // Fallback to native tab if webview is unavailable (e.g. Linux without WebKitGTK).
+    await window.notify("Builders: " + String(e));
+    await openLog(targetKey);
+  }
+}
+
+async function revealLogBottom(title: string): Promise<void> {
+  try {
+    const visible = await editor.visible();
+    const logEd = visible.find((e) => e.document.isUntitled && e.document.name === title);
+    if (logEd && logEd.document.lineCount > 0) {
+      await logEd.reveal(logEd.document.lineCount - 1);
+    }
+  } catch {
+    // Best-effort scroll; ignore if the tab was closed mid-update.
+  }
+}
+
 // openLog shows the whole log of the last run in a tab, which the panel
 // keeps only the end of.
 // ported from mayoi-tasks
-async function openLog(): Promise<void> {
-  const l = currentLog();
-  if (!l) return;
+async function openLog(key?: string, optsIn?: { silent?: boolean }): Promise<boolean> {
+  const targetKey = key || show;
+  const l = targetKey ? logs.get(targetKey) : currentLog();
+  if (!l || !targetKey) return false;
   // The task's key is what the tab is kept by, so asking for a task's log
   // again writes into the tab it opened before, rather than a new one for
   // every run. Mayoi refuses to replace a tab a person has edited, which
   // is the right answer for a log they changed by hand.
+  const title = l.label + " · " + say("builder.log");
   const opts: {
     title: string;
     language: string;
     key: string;
     beside?: { windowId: number; documentId: number };
   } = {
-    title: l.label + " · " + say("builder.log"),
+    title,
     // A log is the build system's own words, and the highlighter that
     // reads them reads nothing of it well: plain text is what it is.
     language: "text",
-    key: show,
+    key: targetKey,
   };
   // Beside the file being worked on, when one is, as Mayoi's own output
   // panels do: a build's log is read against the code it is about, and a
   // tab of its own away from it loses that. A window with no editor open
   // has nothing to stand beside, and the log opens as a tab instead.
-  //
-  // The reference is never null, and never zero: Mayoi numbers a window
-  // the first time it is asked for one, and every document has an id. An
-  // untitled document has one too, and a log may stand beside it.
+  // Avoid using the log tab itself as `beside` during live updates.
   const ed = await editor.active();
-  if (ed) {
+  if (ed && !(ed.document.isUntitled && ed.document.name === title)) {
     opts.beside = ed.document.ref;
   }
-  await window.openText(l.full || l.body, opts);
+  try {
+    await window.openText(l.full || l.body, opts);
+    tabStreamKey = targetKey;
+    tabDirtyBlocked = false;
+    tabLastWrite = Date.now();
+    await revealLogBottom(title);
+    return true;
+  } catch (e) {
+    if (optsIn?.silent) {
+      tabDirtyBlocked = true;
+      return false;
+    }
+    throw e;
+  }
+}
+
+async function openOutput(key?: string): Promise<void> {
+  if (outputMode() === "webview") {
+    await openWebviewOutput(key);
+  } else {
+    await openLog(key);
+  }
+}
+
+async function syncTabOutput(key: string, force = false): Promise<void> {
+  if (outputMode() !== "tab") return;
+  if (tabStreamKey !== key || tabDirtyBlocked) return;
+  const now = Date.now();
+  if (!force && now - tabLastWrite < 350) return;
+  tabLastWrite = now;
+  await openLog(key, { silent: true });
 }
 
 // clearLog takes the chosen task's log away, keeping what the task is and
 // what it last did: only the text of its output goes.
 // ported from mayoi-tasks
-function clearLog(): void {
-  const l = currentLog();
-  if (!l) return;
+function clearLog(key?: string): void {
+  const targetKey = key || show;
+  if (!targetKey || !logs.has(targetKey)) return;
   // The log is kept by the key, which is what chosen it.
-  logs.delete(show);
+  logs.delete(targetKey);
+  if (outputPanelKey === targetKey) {
+    postWebview({ type: "clear", meta: webviewMeta(targetKey) });
+  }
   void renderList();
 }
 
@@ -733,23 +968,21 @@ async function runTask(task: Task): Promise<boolean> {
 const streamEveryLocal = 250;
 const streamEveryRemote = 800;
 
-// ported from mayoi-tasks
-async function streamEvery(): Promise<number> {
-  try {
-    return (await workspace.isRemote()) ? streamEveryRemote : streamEveryLocal;
-  } catch {
-    return streamEveryLocal;
-  }
-}
-
 // streamCap is how much of the log the tab keeps, its end when the log is
 // longer: a build's failure is at the end.
 // ported from mayoi-tasks
 const streamCap = 200000;
 
+function capText(text: string, cap: number): string {
+  if (text.length <= cap) return text;
+  const cut = text.slice(text.length - cap);
+  const at = cut.indexOf("\n");
+  return "…\n" + (at >= 0 ? cut.slice(at + 1) : cut);
+}
+
 // startLive runs a task behind a log in the system's own temporary place,
-// and reads the log as it grows.
-// ported from mayoi-tasks
+// and reads the log as it grows (using stat change detection and incremental
+// reads to avoid unnecessary I/O and redraws).
 async function startLive(task: Task, command: string, argv: string[], cwd: string, head: string): Promise<{
   done: Promise<number>;
   append: (text: string) => void;
@@ -758,51 +991,115 @@ async function startLive(task: Task, command: string, argv: string[], cwd: strin
   wasStopped: () => boolean;
   finish: (code: number, meta?: { seconds?: number; problems?: number; errors?: string[] }) => Promise<void>;
 }> {
+  const key = taskKey(task);
   const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const dir = tmpDir("builders");
   const log = dir + "/" + task.label.replace(/[^\w.-]+/g, "-") + "-" + stamp + ".log";
   const codeFile = log + ".code";
   const pidFile = log + ".pid";
+  let rawBody = "";
+  let cleanBody = "";
   let shown = head;
+  let rawShown = head;
+  let lastSize = -1;
+  let lastMtime = -1;
+  let lastRawLen = 0;
   let stopped = false;
   let userStopped = false;
+  let reading = false;
+  let remote = false;
+  try {
+    remote = await workspace.isRemote();
+  } catch {
+    remote = false;
+  }
+
+  const cmdLine = [shellQuote(command), ...argv.map(shellQuote)].join(" ");
+  const execExpr = unbufferEnabled()
+    ? "if command -v stdbuf >/dev/null 2>&1; then stdbuf -oL -eL " + cmdLine +
+      "; elif [ \"$(uname -s)\" = \"Darwin\" ] && command -v script >/dev/null 2>&1; then script -q /dev/null " + cmdLine +
+      "; else " + cmdLine + "; fi"
+    : cmdLine;
 
   // Run the task inside a monitor-mode subshell (set -m) so it owns its own
   // process group (PGID == pid), allowing stop() to terminate the whole tree.
+  // Wrap the backgrounded sh in a subshell `( ... & )` so the outer `sh -c`
+  // closes stdout/stderr pipes immediately instead of waiting for the build.
   const inner =
-    "set -m; { " + command + " " + argv.map(shellQuote).join(" ") + " ; } > " + shellQuote(log) + " 2>&1 < /dev/null & " +
+    "set -m; { " + execExpr + " ; } > " + shellQuote(log) + " 2>&1 < /dev/null & " +
     "pid=$!; echo $pid > " + shellQuote(pidFile) + "; wait $pid; echo $? > " + shellQuote(codeFile);
   const line =
-    "mkdir -p " + shellQuote(dir) + " && sh -c " + shellQuote(inner) + " < /dev/null > /dev/null 2>&1 & echo started";
+    "mkdir -p " + shellQuote(dir) + " && (sh -c " + shellQuote(inner) + " < /dev/null > /dev/null 2>&1 &); echo started";
   await process.run("sh", ["-c", line], { cwd });
 
-  const run = logs.get(taskKey(task)) as Log;
+  const run = logs.get(key) as Log;
+  run.full = head;
+  run.raw = head;
 
-  const write = async () => {
+  const write = async (deltaRaw = "") => {
     if (stopped) return;
-    run.body = shown.slice(head.length);
+    run.body = cleanBody;
     run.full = shown;
-    await renderList();
+    run.raw = rawShown;
+    if (deltaRaw) {
+      streamToWebview(key, deltaRaw);
+    }
+    await syncTabOutput(key);
   };
 
   const readLog = async () => {
-    let text: string;
+    if (reading) return;
+    reading = true;
     try {
-      text = await workspace.readFile(log);
-    } catch {
-      return; // not written yet
+      const st = await workspace.stat(log);
+      if (!st) return;
+      if (st.size === lastSize && st.mtime === lastMtime) return;
+
+      let deltaRaw = "";
+      if ((remote || st.size > 262144) && lastSize > 0 && st.size > lastSize) {
+        try {
+          const res = await process.run("tail", ["-c", "+" + (lastSize + 1), log], { cwd, timeout: 10000 });
+          if (res.code === 0) {
+            deltaRaw = res.stdout;
+          }
+        } catch {
+          // Fall back to full file read below.
+        }
+      }
+
+      if (deltaRaw) {
+        rawBody = capText(rawBody + deltaRaw, streamCap);
+        cleanBody = capText(cleanBody + stripAnsi(deltaRaw), streamCap);
+        lastRawLen += deltaRaw.length;
+      } else {
+        let fullRaw: string;
+        try {
+          fullRaw = await workspace.readFile(log);
+        } catch {
+          return;
+        }
+        if (fullRaw.length > lastRawLen) {
+          deltaRaw = fullRaw.slice(lastRawLen);
+          lastRawLen = fullRaw.length;
+        } else if (fullRaw.length < lastRawLen) {
+          deltaRaw = fullRaw;
+          lastRawLen = fullRaw.length;
+        }
+        rawBody = capText(fullRaw, streamCap);
+        cleanBody = capText(stripAnsi(fullRaw), streamCap);
+      }
+
+      lastSize = st.size;
+      lastMtime = st.mtime;
+      shown = head + cleanBody;
+      rawShown = head + rawBody;
+      await write(deltaRaw);
+    } finally {
+      reading = false;
     }
-    text = stripAnsi(text);
-    if (text.length > streamCap) {
-      const cut = text.slice(text.length - streamCap);
-      const at = cut.indexOf("\n");
-      text = "…\n" + (at >= 0 ? cut.slice(at + 1) : cut);
-    }
-    shown = head + text;
-    await write();
   };
 
-  const every = await streamEvery();
+  const every = remote ? streamEveryRemote : streamEveryLocal;
   let timer: any = null;
   const tick = async () => {
     if (stopped) return;
@@ -859,18 +1156,22 @@ async function startLive(task: Task, command: string, argv: string[], cwd: strin
     // plugin says a thing of its own in the log: that a program that
     // printed nothing built, and why one that failed did not start.
     append: (t: string) => {
-      shown = shown + t;
-      void write();
+      rawBody = capText(rawBody + t, streamCap);
+      cleanBody = capText(cleanBody + stripAnsi(t), streamCap);
+      shown = head + cleanBody;
+      rawShown = head + rawBody;
+      void write(t);
     },
-    text: () => shown.slice(head.length),
+    text: () => cleanBody,
     stop,
     wasStopped: () => userStopped,
     finish: async (code: number, meta?: { seconds?: number; problems?: number; errors?: string[] }) => {
       stopped = true;
       if (timer) clearTimeout(timer);
       await readLog();
-      run.body = shown.slice(head.length);
+      run.body = cleanBody;
       run.full = shown;
+      run.raw = rawShown;
       run.running = false;
       run.code = code;
       run.stopped = userStopped;
@@ -879,7 +1180,9 @@ async function startLive(task: Task, command: string, argv: string[], cwd: strin
         run.problems = meta.problems;
         run.errors = meta.errors;
       }
+      syncWebviewStatus(key);
       await renderList();
+      await syncTabOutput(key, true);
       try {
         await process.run("sh", ["-c", "rm -f " + shellQuote(log) + " " + shellQuote(codeFile) + " " + shellQuote(pidFile)], { cwd });
       } catch {
@@ -912,9 +1215,10 @@ async function runTaskNow(task: Task): Promise<boolean> {
   // The row of the result comes at once, before the program is even
   // started: a task of a minute shows where its output will be, turning.
   const key = taskKey(task);
-  const run: Log = { label: task.label, body: "", running: true, code: -1, full: "" };
+  const run: Log = { label: task.label, body: "", running: true, code: -1, full: "", raw: "", cwd: cwd.text };
   logs.set(key, run);
   show = key;
+  tabDirtyBlocked = false;
   await renderList();
 
   // How the task's command goes to the program that runs it. VS Code's
@@ -939,6 +1243,13 @@ async function runTaskNow(task: Task): Promise<boolean> {
 
   const began = Date.now();
   const head = "$ " + shown + "\n" + (cwd.text ? "in " + cwd.text + "\n" : "") + "\n";
+  run.full = head;
+  run.raw = head;
+  if (outputMode() === "webview") {
+    await openWebviewOutput(key);
+  } else {
+    await openLog(key, { silent: true });
+  }
   let live;
   try {
     live = await startLive(task, command, argv, cwd.text, head);
@@ -949,6 +1260,8 @@ async function runTaskNow(task: Task): Promise<boolean> {
     run.code = -1;
     run.body = String(e);
     run.full = String(e);
+    run.raw = String(e);
+    syncWebviewStatus(key);
     await renderList();
     return false;
   }
@@ -1124,6 +1437,10 @@ commands.register("builder.showList", async () => {
   await views.reveal("builder.list");
 });
 
+commands.register("builder.openOutput", async () => {
+  await openOutput();
+});
+
 // builder.inspect reads a build system's own program for the targets its
 // files could not name: the one path in this plugin that writes a build
 // directory, and one a person asks for.
@@ -1191,6 +1508,15 @@ events.on("editor.didSave", (e: any) => {
   }
 });
 
+events.on("theme.changed", (e) => {
+  currentDark = !!e?.dark;
+  postWebview({ type: "theme", dark: currentDark });
+});
+
+settings.onChange(() => {
+  void renderList();
+});
+
 // Another folder: what the one before ran, and what it printed, went with
 // it.
 events.on("workspace.changed", () => {
@@ -1202,6 +1528,12 @@ events.on("workspace.changed", () => {
   history = {};
   show = "";
   last = "";
+  tabStreamKey = "";
+  tabDirtyBlocked = false;
+  if (outputPanelKey) {
+    outputPanelKey = "";
+    postWebview({ type: "clear", meta: webviewMeta("") });
+  }
   void scanFolder();
 });
 

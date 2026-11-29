@@ -51,6 +51,7 @@
     "onCommand:builder.stop",
     "onCommand:builder.rerunLast",
     "onCommand:builder.reload",
+    "onCommand:builder.openOutput",
     "onView:builder.list"
   ],
   "contributes": {
@@ -102,6 +103,12 @@
         "title": "Show Builders",
         "title:zh-Hans": "显示构建器",
         "title:ja": "ビルダーを表示"
+      },
+      {
+        "id": "builder.openOutput",
+        "title": "Show Build Output",
+        "title:zh-Hans": "显示构建输出",
+        "title:ja": "ビルド出力を表示"
       }
     ],
     "menus": {
@@ -122,15 +129,41 @@
           "command": "builder.rerunLast"
         },
         {
+          "command": "builder.openOutput"
+        },
+        {
           "command": "builder.reload"
         }
       ]
+    },
+    "settings": {
+      "outputMode": {
+        "type": "string",
+        "enum": [
+          "分栏标签页",
+          "WebView 面板"
+        ],
+        "default": "分栏标签页",
+        "description": "构建流式输出的展示方式：在右侧分栏标签页显示完整日志，或在侧边栏 WebView 面板中显示"
+      },
+      "unbufferOutput": {
+        "type": "boolean",
+        "default": true,
+        "description": "使用 stdbuf 或 script 禁用块缓冲，以获得更及时的逐行流式输出"
+      }
     },
     "views": [
       {
         "id": "builder.list",
         "title": "Builders",
         "icon": "box"
+      }
+    ],
+    "webviews": [
+      {
+        "id": "builder.output",
+        "title": "构建输出",
+        "path": "output.html"
       }
     ]
   }
